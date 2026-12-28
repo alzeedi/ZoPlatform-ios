@@ -1,0 +1,9 @@
+
+_incoming/
+_extract/
+_flat/
+build/
+dist/
+DerivedData/
+*.ipa
+.DS_Store
