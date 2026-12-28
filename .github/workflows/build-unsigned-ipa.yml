@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     name: Build Zo (unsigned IPA)
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
@@ -90,8 +90,8 @@ jobs:
             brew install xcodegen
             xcodegen generate
           fi
-          workspace="$(find . -path './.git' -prune -o -path './_incoming' -prune -o -path './_extract' -prune -o -path './Pods' -prune -o -name '*.xcworkspace' -print | grep -v '/project.xcworkspace$' | awk '{ print length, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)"
-          project="$(find . -path './.git' -prune -o -path './_incoming' -prune -o -path './_extract' -prune -o -path './Pods' -prune -o -name '*.xcodeproj' -print | awk '{ print length, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)"
+          workspace="$(find . -path './.git' -prune -o -path './_incoming' -prune -o -path './_extract' -prune -o -path './Pods' -prune -o -name '*.xcworkspace' -print | grep -v '/project.xcworkspace$' | awk '{ print length, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)" || true
+          project="$(find . -path './.git' -prune -o -path './_incoming' -prune -o -path './_extract' -prune -o -path './Pods' -prune -o -name '*.xcodeproj' -print | awk '{ print length, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)" || true
           container_args=()
           if [ -n "$workspace" ]; then
             container_args=(-workspace "$workspace")
@@ -141,7 +141,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY='' \
-            DEVELOPMENT_TEAM='' \
+            DEVELOPMENT_TEAM='' CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER='' \
             COMPILER_INDEX_STORE_ENABLE=NO \
             build 2>&1 | tee build.log
           app_path="$(find build/DerivedData/Build/Products -maxdepth 2 -name '*.app' -print -quit)"
@@ -176,7 +176,7 @@ jobs:
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A -- ':!_incoming' ':!_extract' ':!build' ':!dist' ':!*.ipa'
+          git add -A -- . ':(exclude)_incoming' ':(exclude)_extract' ':(exclude)build' ':(exclude)dist' ':(exclude)*.ipa'
           # GitHub rejects files over 100 MB in git; keep any such file only in
           # the release archive (it is restored from there on every run).
           python3 - <<'PY'
