@@ -1,0 +1,213 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-unsigned-ipa
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Zo (unsigned IPA)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: source-v1
+      ARCHIVE_NAME: ZoPlatform-ios-xcode-project.zip
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download and unpack the Xcode project archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _incoming _extract
+          if gh release download "$RELEASE_TAG" --pattern "$ARCHIVE_NAME" --dir _incoming --clobber; then
+            echo "Downloaded $ARCHIVE_NAME from release $RELEASE_TAG"
+            ls -lh "_incoming/$ARCHIVE_NAME"
+            unzip -q "_incoming/$ARCHIVE_NAME" -d _extract
+            rm -rf _extract/__MACOSX
+            find _extract -name '.DS_Store' -delete
+            # Unpack one nested archive level if the outer zip only wraps another zip.
+            if ! find _extract \( -name '*.xcodeproj' -o -name '*.xcworkspace' -o -name 'Package.swift' -o -name 'project.yml' \) -print -quit | grep -q .; then
+              inner_zip="$(find _extract -name '*.zip' -print -quit)"
+              if [ -n "$inner_zip" ]; then
+                mkdir -p _extract_inner
+                unzip -q "$inner_zip" -d _extract_inner
+                rm -rf _extract
+                mv _extract_inner _extract
+                rm -rf _extract/__MACOSX
+              fi
+            fi
+            # Flatten a single wrapper folder (but never a .xcodeproj bundle).
+            shopt -s dotglob nullglob
+            entries=(_extract/*)
+            if [ "${#entries[@]}" -eq 1 ] && [ -d "${entries[0]}" ]; then
+              case "${entries[0]}" in
+                *.xcodeproj|*.xcworkspace) ;;
+                *)
+                  mkdir -p _flat
+                  mv "${entries[0]}"/* _flat/ 2>/dev/null || true
+                  rm -rf _extract
+                  mv _flat _extract
+                  ;;
+              esac
+            fi
+            echo '--- Project contents (top levels) ---'
+            find _extract -maxdepth 3 -print | sort | head -n 300
+            # Overlay the extracted source onto the repository working tree,
+            # preserving this workflow.
+            rsync -a --exclude '.git/' --exclude '.github/' --exclude '__MACOSX/' _extract/ ./
+          elif find . -path './.git' -prune -o \( -name '*.xcodeproj' -o -name '*.xcworkspace' \) -print -quit | grep -q .; then
+            echo '::warning::Release archive not found; building the source already in the repository.'
+          else
+            echo '::error::Release archive not found and no Xcode project is in the repository.'
+            exit 1
+          fi
+          printf '\n_incoming/\n_extract/\n_flat/\nbuild/\ndist/\nDerivedData/\n*.ipa\n.DS_Store\n' >> .gitignore
+          echo '--- Repository contents (top levels) ---'
+          find . -path './.git' -prune -o -path './_incoming' -prune -o -path './_extract' -prune -o -maxdepth 3 -print | sort | head -n 300
+
+      - name: Build unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          # Install CocoaPods dependencies when the project needs them.
+          if [ -f Podfile ] && [ ! -d Pods ]; then
+            pod install
+          fi
+          # Generate the project first for XcodeGen-based projects.
+          if ! find . -path './.git' -prune -o -path './_extract' -prune -o -name '*.xcodeproj' -print -quit | grep -q . && [ -f project.yml ]; then
+            brew install xcodegen
+            xcodegen generate
+          fi
+          workspace="$(find . -path './.git' -prune -o -path './_incoming' -prune -o -path './_extract' -prune -o -path './Pods' -prune -o -name '*.xcworkspace' -print | grep -v '/project.xcworkspace$' | awk '{ print length, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)"
+          project="$(find . -path './.git' -prune -o -path './_incoming' -prune -o -path './_extract' -prune -o -path './Pods' -prune -o -name '*.xcodeproj' -print | awk '{ print length, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)"
+          container_args=()
+          if [ -n "$workspace" ]; then
+            container_args=(-workspace "$workspace")
+            echo "Workspace: $workspace"
+          elif [ -n "$project" ]; then
+            container_args=(-project "$project")
+            echo "Project: $project"
+          elif [ -f Package.swift ]; then
+            echo 'Swift package project (no .xcodeproj)'
+          else
+            echo '::error::No .xcworkspace, .xcodeproj or Package.swift found.'
+            find . -maxdepth 4 -print | sort | head -n 300
+            exit 1
+          fi
+          xcodebuild "${container_args[@]}" -list
+          scheme="$(xcodebuild "${container_args[@]}" -list -json | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          info = data.get("workspace") or data.get("project") or {}
+          schemes = info.get("schemes") or []
+          print("Schemes:", schemes, file=sys.stderr)
+          def score(name):
+              lowered = name.lower()
+              value = 0
+              if "test" in lowered: value -= 100
+              if "zo" in lowered: value += 50
+              if "unity" in lowered: value += 40
+              if "iphone" in lowered: value += 10
+              return value
+          schemes.sort(key=score, reverse=True)
+          print(schemes[0] if schemes else "")
+          ')"
+          if [ -z "$scheme" ]; then
+            echo '::error::No build scheme found.'
+            exit 1
+          fi
+          echo "Scheme: $scheme"
+          rm -rf build dist Payload
+          set -o pipefail
+          xcodebuild \
+            "${container_args[@]}" \
+            -scheme "$scheme" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            DEVELOPMENT_TEAM='' \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            build 2>&1 | tee build.log
+          app_path="$(find build/DerivedData/Build/Products -maxdepth 2 -name '*.app' -print -quit)"
+          if [ -z "$app_path" ]; then
+            app_path="$(find build -name '*.app' -print -quit)"
+          fi
+          if [ -z "$app_path" ]; then
+            echo '::error::Build finished but no .app product was found.'
+            find build -maxdepth 6 -print | head -n 200
+            exit 1
+          fi
+          echo "App product: $app_path"
+          mkdir -p Payload dist
+          cp -R "$app_path" Payload/
+          (cd Payload/.. && zip -qry dist/Zo-unsigned.ipa Payload)
+          rm -rf Payload
+          ls -lh dist/Zo-unsigned.ipa
+          shasum -a 256 dist/Zo-unsigned.ipa
+          {
+            echo '## Zo unsigned IPA'
+            echo ''
+            echo "- Scheme: \`$scheme\`"
+            echo "- App: \`$(basename "$app_path")\`"
+            echo "- IPA: \`Zo-unsigned.ipa\` ($(du -h dist/Zo-unsigned.ipa | cut -f1))"
+            echo '- Code signing: disabled (unsigned; sign it before installing on a device)'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit extracted project source to the repository
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A -- ':!_incoming' ':!_extract' ':!build' ':!dist' ':!*.ipa'
+          # GitHub rejects files over 100 MB in git; keep any such file only in
+          # the release archive (it is restored from there on every run).
+          python3 - <<'PY'
+          import os, subprocess
+          names = subprocess.check_output(['git', 'diff', '--cached', '--name-only', '-z']).decode().split('\0')
+          for name in names:
+              if name and os.path.isfile(name) and os.path.getsize(name) > 95 * 1024 * 1024:
+                  print(f'::warning::Not committing {name} ({os.path.getsize(name)} bytes); it stays in the release archive.')
+                  subprocess.run(['git', 'reset', '-q', 'HEAD', '--', name], check=False)
+          PY
+          if git diff --cached --quiet; then
+            echo 'No source changes to commit.'
+          else
+            git commit -m 'Add Zo iOS Xcode project source'
+            git push origin HEAD:main
+          fi
+
+      - name: Upload unsigned IPA artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zo-unsigned-ipa
+          path: dist/Zo-unsigned.ipa
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zo-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 30
