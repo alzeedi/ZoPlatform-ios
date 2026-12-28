@@ -16,7 +16,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 120
     env:
-      SOURCE_ZIP: zo-game-1.1-source.zip
+      SOURCE_ZIP: zo-game-1.2-source.zip
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -126,6 +126,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          rm -f zo-game-1.1-source.zip
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A -f -- . ':!build' ':!Payload' ':!*.ipa'
@@ -133,7 +134,7 @@ jobs:
             echo "No source changes to commit"
           else
             git status --short
-            git commit -m "Add Zo game 1.1 Godot source to repo root and rebuild ZoPlatform.pck"
+            git commit -m "Add Zo game 1.2 Godot source to repo root and rebuild ZoPlatform.pck"
             git push origin HEAD:main
           fi
 
