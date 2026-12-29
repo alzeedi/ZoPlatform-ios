@@ -1,0 +1,72 @@
+name: Repack IPA with Zo 1.2 PCK (Ubuntu)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  repack:
+    name: Repack unsigned IPA with current ZoPlatform.pck
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download last successful IPA as bundle template
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s ZoPlatform.pck
+          ls -lh ZoPlatform.pck project.godot
+          RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-unsigned-ipa.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id')"
+          echo "Template run: $RUN_ID"
+          test -n "$RUN_ID"
+          rm -rf /tmp/template && mkdir -p /tmp/template
+          gh run download "$RUN_ID" --name ZoPlatform-unsigned-ipa --dir /tmp/template
+          find /tmp/template -type f -ls
+
+      - name: Replace PCK inside IPA and repackage
+        shell: bash
+        run: |
+          set -euo pipefail
+          IPA="$(find /tmp/template -name '*.ipa' -print -quit)"
+          test -n "$IPA"
+          rm -rf /tmp/repack && mkdir -p /tmp/repack
+          unzip -q "$IPA" -d /tmp/repack
+          APP="$(find /tmp/repack/Payload -maxdepth 1 -name '*.app' -type d -print -quit)"
+          test -n "$APP"
+          echo "App bundle: $APP"
+          ls -la "$APP"
+          PCK_IN_APP="$(find "$APP" -maxdepth 1 -name '*.pck' -print -quit)"
+          if [ -z "$PCK_IN_APP" ]; then PCK_IN_APP="$APP/ZoPlatform.pck"; fi
+          echo "Replacing $PCK_IN_APP"
+          cp ZoPlatform.pck "$PCK_IN_APP"
+          python3 - "$APP/Info.plist" <<'PY_EOF'
+          import plistlib, sys
+          path = sys.argv[1]
+          with open(path, 'rb') as f:
+              info = plistlib.load(f)
+          info['CFBundleShortVersionString'] = '1.2'
+          info['CFBundleVersion'] = '1.2'
+          with open(path, 'wb') as f:
+              plistlib.dump(info, f)
+          print(info.get('CFBundleIdentifier'), info.get('CFBundleShortVersionString'))
+          PY_EOF
+          ls -lh "$PCK_IN_APP"
+          rm -f ZoPlatform-unsigned.ipa
+          (cd /tmp/repack && zip -qry "$GITHUB_WORKSPACE/ZoPlatform-unsigned.ipa" Payload)
+          ls -lh ZoPlatform-unsigned.ipa
+          unzip -l ZoPlatform-unsigned.ipa | head -60
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZoPlatform-unsigned-ipa-1.2
+          path: ZoPlatform-unsigned.ipa
+          if-no-files-found: error
