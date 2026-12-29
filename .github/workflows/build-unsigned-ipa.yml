@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     name: Build Zo (unsigned IPA)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 120
     env:
       SOURCE_ZIP: zo-game-1.2-source.zip
