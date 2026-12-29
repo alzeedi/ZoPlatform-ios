@@ -138,6 +138,22 @@ jobs:
             git push origin HEAD:main
           fi
 
+      - name: Restore Xcode framework binaries from source-v1 release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/xcode-release && mkdir -p /tmp/xcode-release
+          gh release download source-v1 --pattern ZoPlatform-ios-xcode-project.zip --dir /tmp/xcode-release
+          unzip -q /tmp/xcode-release/ZoPlatform-ios-xcode-project.zip -d /tmp/xcode-release/unpacked
+          XCODE_DIR="$(find /tmp/xcode-release/unpacked -maxdepth 3 -name ZoPlatform.xcodeproj -print -quit)"
+          SRC_ROOT="$(dirname "$XCODE_DIR")"
+          echo "Xcode project source: $SRC_ROOT"
+          rsync -a --exclude='ZoPlatform.pck' --exclude='.git/' --exclude='.github/' "$SRC_ROOT"/ ./
+          ls -la ZoPlatform.xcframework MoltenVK.xcframework
+          test -d ZoPlatform.xcframework/ios-arm64
+
       - name: Build unsigned app with Xcode
         shell: bash
         run: |
