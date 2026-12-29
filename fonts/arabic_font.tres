@@ -1,0 +1,8 @@
+[gd_resource type="FontVariation" load_steps=3 format=3]
+
+[ext_resource type="FontFile" path="res://fonts/NotoKufiArabic-Regular.ttf" id="1_arabic"]
+[ext_resource type="FontFile" path="res://fonts/DejaVuSans.ttf" id="2_latin"]
+
+[resource]
+base_font = ExtResource("1_arabic")
+fallbacks = Array[Font]([ExtResource("2_latin")])

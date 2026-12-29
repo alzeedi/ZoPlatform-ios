@@ -1,0 +1,19 @@
+[gd_scene load_steps=4 format=3 uid="uid://zoblock000001"]
+
+[sub_resource type="StandardMaterial3D" id="Material_block"]
+albedo_color = Color(0.35, 0.8, 0.4, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_block"]
+material = SubResource("Material_block")
+size = Vector3(2, 1, 2)
+
+[sub_resource type="BoxShape3D" id="BoxShape_block"]
+size = Vector3(2, 1, 2)
+
+[node name="Block" type="StaticBody3D"]
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+mesh = SubResource("BoxMesh_block")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("BoxShape_block")
